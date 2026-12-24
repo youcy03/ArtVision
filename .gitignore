@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.log
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Virtual environment
+venv/
+.env
+
+# Dataset
+ArtVision_Dataset/
+dataset/
+data/
+
+# Trained models
+*.keras
+*.h5
+*.npy
+
+# Allow project artifacts
+!artifacts/*.keras
+!artifacts/*.npy
+
+# System files
+.DS_Store
