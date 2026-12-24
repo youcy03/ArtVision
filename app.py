@@ -1,9 +1,12 @@
+
 import os
 import numpy as np
 import pandas as pd
 import streamlit as st
 import tensorflow as tf
+import requests
 
+from io import BytesIO
 from PIL import Image
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -27,17 +30,16 @@ MODEL_PATH = os.path.join(
 )
 
 EMBEDDINGS_PATH = os.path.join(
-    ARTIFACTS_DIR, "artvision_embeddings.npy"
+    ARTIFACTS_DIR, "final_artvision_embeddings.npy"
 )
 
 CATALOGUE_PATH = os.path.join(
-    ARTIFACTS_DIR, "artvision_catalogue.csv"
+    ARTIFACTS_DIR, "final_artvision_catalogue.csv"
 )
 
-DATASET_DIR = os.getenv(
-    "DATASET_DIR",
-    os.path.join(BASE_DIR, "ArtVision_Dataset")
-)
+HF_DATASET = "davanstrien/wikiart-resized"
+HF_CONFIG = "default"
+HF_SPLIT = "train"
 
 class_names = [
     "Baroque",
@@ -502,12 +504,16 @@ def load_resources():
 
     catalogue = pd.read_csv(CATALOGUE_PATH)
 
-    # Convertir les chemins Google Drive vers le dossier local
-    catalogue["image_path"] = catalogue["image_path"].str.replace(
-        "/content/drive/MyDrive/ArtVision_Dataset",
-        DATASET_DIR,
-        regex=False
-    )
+    if len(catalogue) != len(embeddings):
+        raise ValueError(
+            "Catalogue and embeddings have different lengths."
+        )
+
+    if "hf_index" not in catalogue.columns:
+        raise ValueError("Missing hf_index column.")
+
+    if catalogue["hf_index"].isna().any():
+        raise ValueError("Some hf_index values are missing.")
 
     return model, feature_extractor, embeddings, catalogue
 
@@ -524,9 +530,11 @@ missing_files = [
 ]
 
 if missing_files:
-    st.error("Some project files are missing from Google Drive.")
+    st.error("Some project files are missing from the artifacts folder.")
+
     for path in missing_files:
         st.write(path)
+
     st.stop()
 
 try:
@@ -535,6 +543,60 @@ try:
 except Exception as e:
     st.error(f"Unable to load project resources: {e}")
     st.stop()
+
+
+# =====================================================
+# HUGGING FACE IMAGE RETRIEVAL
+# =====================================================
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_artwork_image(hf_index):
+
+    url = "https://datasets-server.huggingface.co/rows"
+
+    params = {
+        "dataset": HF_DATASET,
+        "config": HF_CONFIG,
+        "split": HF_SPLIT,
+        "offset": int(hf_index),
+        "length": 1
+    }
+
+    try:
+        response = requests.get(
+            url,
+            params=params,
+            timeout=30
+        )
+
+        response.raise_for_status()
+
+        rows = response.json().get("rows", [])
+
+        if not rows:
+            return None
+
+        image_data = rows[0]["row"].get("image")
+
+        if not image_data or not image_data.get("src"):
+            return None
+
+        image_response = requests.get(
+            image_data["src"],
+            timeout=30
+        )
+
+        image_response.raise_for_status()
+
+        return Image.open(
+            BytesIO(image_response.content)
+        ).convert("RGB")
+
+    except Exception as e:
+        print(
+            f"Image loading error for HF index {hf_index}: {e}"
+        )
+        return None
 
 
 # =====================================================
@@ -549,7 +611,10 @@ def predict_art_style(img):
         np.array(img), axis=0
     )
 
-    predictions = model.predict(img_array, verbose=0)
+    predictions = model.predict(
+        img_array,
+        verbose=0
+    )
 
     predicted_index = np.argmax(predictions[0])
 
@@ -568,11 +633,13 @@ def recommend_paintings(img, top_n=5):
     )
 
     query_embedding = feature_extractor.predict(
-        img_array, verbose=0
+        img_array,
+        verbose=0
     )
 
     similarities = cosine_similarity(
-        query_embedding, embeddings
+        query_embedding,
+        embeddings
     )[0]
 
     top_indices = np.argsort(similarities)[::-1][:top_n]
@@ -620,7 +687,9 @@ with left:
             )
 
         except Exception:
-            st.error("Unable to read this image. Please upload another file.")
+            st.error(
+                "Unable to read this image. Please upload another file."
+            )
             st.stop()
 
     else:
@@ -672,17 +741,23 @@ with right:
 
 if uploaded_file is not None and analyze:
 
-    with st.spinner("Exploring the artistic identity of your painting..."):
+    with st.spinner(
+        "Exploring the artistic identity of your painting..."
+    ):
 
         predicted_style, confidence = predict_art_style(img)
 
-        recommendations = recommend_paintings(img, top_n=5)
+        recommendations = recommend_paintings(
+            img,
+            top_n=5
+        )
 
     st.session_state["artvision_style"] = predicted_style
     st.session_state["artvision_confidence"] = confidence
     st.session_state["artvision_recommendations"] = recommendations
 
-if "artvision_recommendations" in st.session_state and uploaded_file is not None:
+# Clear previous results when a new image is uploaded
+if uploaded_file is not None and "artvision_recommendations" in st.session_state:
 
     predicted_style = st.session_state["artvision_style"]
     confidence = st.session_state["artvision_confidence"]
@@ -736,17 +811,23 @@ if "artvision_recommendations" in st.session_state and uploaded_file is not None
 
         with col:
 
-            image_path = row["image_path"]
+            artwork_image = get_artwork_image(
+                int(row["hf_index"])
+            )
 
-            if os.path.exists(image_path):
+            if artwork_image is not None:
+
                 st.image(
-                    image_path,
+                    artwork_image,
                     use_container_width=True
                 )
+
             else:
                 st.markdown("""
                 <div class="info-panel">
-                    <div class="info-description">Artwork image unavailable</div>
+                    <div class="info-description">
+                        Artwork image unavailable
+                    </div>
                 </div>
                 """, unsafe_allow_html=True)
 
