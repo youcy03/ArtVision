@@ -4,6 +4,13 @@
 
 ArtVision is a Deep Learning project that combines **Computer Vision** and **Visual Recommendation** to analyze paintings, recognize their artistic styles, and recommend visually similar artworks.
 
+<p align="center">
+
+• [🚀 Live Demo](https://artvision.streamlit.app/) 
+• [📂 GitHub Repository](https://github.com/youcy03/ArtVision)
+
+</p>
+
 ## ✨ Features
 
 - **Art Style Classification:** Predicts the artistic style of an uploaded painting.
